@@ -10,7 +10,23 @@ Claude ⇄ MCP client (Claude Code / Desktop) ⇄ this server ⇄ HTTP+WebSocket
 
 Developed and tested against Mixing Station 3.3.0 connected to an **Allen & Heath SQ-6** (demo/offline mode). Mixing Station's API is the same for every mixer it supports, so the server should work with other desks (X32, Wing, dLive…). Parameter paths do differ between mixers, so use `search_parameters` to find them.
 
-It covers the whole Mixing Station API (the OpenAPI spec the app serves at `/openapi.json`, API v1.2), except the endpoints listed under [Not used](#not-used).
+It covers the whole Mixing Station API, except the endpoints listed under [Not used](#not-used).
+
+## Compatibility
+
+| | Version |
+|---|---|
+| **Mixing Station API** (`info.version` in `/openapi.json`) | **1.2** |
+| Mixing Station app tested | 3.3.0 (macOS) |
+| Mixer tested | Allen & Heath SQ-6 (offline/demo mode) |
+
+This server is current with **Mixing Station API 1.2**. To check which version your app serves:
+
+```sh
+curl -s http://localhost:8080/openapi.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["info"]["version"])'
+```
+
+If it reports a newer version, the server will probably still work, but new endpoints won't have tools yet. When support for a new API version is added, this table and the [changelog](#changelog) are updated.
 
 ---
 
@@ -316,8 +332,13 @@ To try the server interactively: `npx @modelcontextprotocol/inspector node dist/
 
 ## Changelog
 
-- **0.2.0**: covers the full Mixing Station API.
-  - **New:** snapshots (save, restore in full or per channel/section, verify and fix up, delete); automatic safety snapshots; channel settings copy; IDCAs; finding mixers, connecting, offline mode and disconnecting; network interface choice; UI channel selection; saving app settings; desk user login; RF receivers and meters; fades (`fade_ms`); parameter category hints.
-  - **Fixed:** literal enums such as the SQ compressor ratio ("3:1" used to write 20:1); auth now uses the bearer token (the old version expected a session cookie); `MS_MAX_DELTA_DB` now also checks 0–1 writes; overlapping watches no longer cancel each other; layout caches refresh on config-change events; tools no longer crash when nothing is connected.
-  - **Also:** writes to a parameter that is still fading are refused.
-- **0.1.0**: first version. Status, channels, parameter search/get/set/watch, meters, RTA, scenes, faders, mutes and sends; read-only mode and dB-change limit; fake-server and live tests.
+Newest first. Each entry gives the Mixing Station API version it targets.
+
+### 0.2.0 (2026-12-13) — API 1.2
+- Covers the full Mixing Station API.
+- Added: snapshots (save, full or partial restore with verification, delete), automatic safety snapshots, channel settings copy, IDCAs, mixer search/connect/offline/disconnect, network interface choice, UI channel selection, app settings save, desk user login, RF receivers and meters, fades (`fade_ms`), parameter category hints.
+- Fixed: literal enums such as the SQ compressor ratio ("3:1" used to write 20:1); auth now uses a bearer token; `MS_MAX_DELTA_DB` also checks 0–1 writes; overlapping watches no longer cancel each other; caches refresh on config-change events; no crash when nothing is connected.
+- Changed: writes to a parameter that is still fading are refused.
+
+### 0.1.0 (2026-12-13) — API 1.2
+- First version: status, channels, parameter search/get/set/watch, meters, RTA, scenes, faders, mutes and sends; read-only mode and dB-change limit; fake-server and live tests.
