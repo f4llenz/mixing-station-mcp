@@ -28,6 +28,10 @@ curl -s http://localhost:8080/openapi.json | python3 -c 'import json,sys; print(
 
 If it reports a newer version, the server will probably still work, but new endpoints won't have tools yet. When support for a new API version is added, this table and the [changelog](#changelog) are updated.
 
+## Disclaimer
+
+> **Use at your own risk.** This software is provided "as is", without warranty of any kind. It lets an AI model change a live mixer, including levels, phantom power, routing and whole-desk state. A wrong change can cause sudden loud sound or feedback, which can damage speakers, other equipment or hearing. The author is not responsible for any damage to hardware, loss of data or settings, injury, or disrupted performances that result from using this MCP server, whether caused by the software, the AI model, Mixing Station or the mixer. Test with Mixing Station's offline mode first. Keep a person at the desk whenever it's connected to a live system, and consider `MS_READONLY` or `MS_MAX_DELTA_DB` for shows.
+
 ---
 
 ## Requirements
