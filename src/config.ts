@@ -1,3 +1,6 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+
 export interface Config {
   /** Base URL of Mixing Station's HTTP REST API, without trailing slash. */
   baseUrl: string;
@@ -10,9 +13,16 @@ export interface Config {
   maxDeltaDb?: number;
   /** Per-request HTTP timeout. */
   timeoutMs: number;
+  /** Where mixer snapshots are stored. */
+  snapshotDir: string;
+  /** Take a snapshot automatically before scene recalls, snapshot restores and channel copies. */
+  autoSnapshot: boolean;
+  /** How many automatic snapshots to keep (oldest are deleted). */
+  autoSnapshotKeep: number;
 }
 
 const TRUE = new Set(["1", "true", "yes", "on"]);
+const FALSE = new Set(["0", "false", "no", "off"]);
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const baseUrl = (env.MS_URL ?? "http://localhost:8080").trim().replace(/\/+$/, "");
@@ -33,6 +43,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`MS_TIMEOUT_MS must be a positive number (got "${env.MS_TIMEOUT_MS}")`);
   }
 
+  const keep = env.MS_AUTO_SNAPSHOT_KEEP ? Number(env.MS_AUTO_SNAPSHOT_KEEP) : 20;
+  if (!Number.isInteger(keep) || keep < 1) {
+    throw new Error(`MS_AUTO_SNAPSHOT_KEEP must be a positive whole number (got "${env.MS_AUTO_SNAPSHOT_KEEP}")`);
+  }
+
   return {
     baseUrl,
     user: env.MS_USER || undefined,
@@ -40,5 +55,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     readOnly: TRUE.has((env.MS_READONLY ?? "").trim().toLowerCase()),
     maxDeltaDb,
     timeoutMs,
+    snapshotDir: env.MS_SNAPSHOT_DIR?.trim() || join(homedir(), ".mixing-station-mcp", "snapshots"),
+    autoSnapshot: !FALSE.has((env.MS_AUTO_SNAPSHOT ?? "").trim().toLowerCase()),
+    autoSnapshotKeep: keep,
   };
 }

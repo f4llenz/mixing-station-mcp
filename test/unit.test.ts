@@ -1,8 +1,22 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ChannelMap } from "../src/channels.js";
 import { loadConfig } from "../src/config.js";
 import { globMatch, ParameterIndex, templateOf } from "../src/paths.js";
 import { matchesPattern } from "../src/socket.js";
+import { numericOptionValue } from "../src/mixer.js";
+
+describe("numericOptionValue", () => {
+  it("reads the number an enum option shows", () => {
+    expect(numericOptionValue("3:1")).toBe(3);
+    expect(numericOptionValue("1.03:1")).toBe(1.03);
+    expect(numericOptionValue("8")).toBe(8);
+    expect(numericOptionValue("10 ms")).toBe(10);
+    expect(numericOptionValue("Inf.")).toBeUndefined();
+    expect(numericOptionValue("Lo-Cut")).toBeUndefined();
+  });
+});
 
 describe("loadConfig", () => {
   it("has sensible defaults", () => {
@@ -13,7 +27,16 @@ describe("loadConfig", () => {
       readOnly: false,
       maxDeltaDb: undefined,
       timeoutMs: 5000,
+      snapshotDir: join(homedir(), ".mixing-station-mcp", "snapshots"),
+      autoSnapshot: true,
+      autoSnapshotKeep: 20,
     });
+  });
+
+  it("parses snapshot settings", () => {
+    const c = loadConfig({ MS_SNAPSHOT_DIR: "/tmp/snaps", MS_AUTO_SNAPSHOT: "0", MS_AUTO_SNAPSHOT_KEEP: "5" });
+    expect(c).toMatchObject({ snapshotDir: "/tmp/snaps", autoSnapshot: false, autoSnapshotKeep: 5 });
+    expect(() => loadConfig({ MS_AUTO_SNAPSHOT_KEEP: "0" })).toThrow(/MS_AUTO_SNAPSHOT_KEEP/);
   });
 
   it("parses settings", () => {

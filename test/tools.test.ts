@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { loadConfig } from "../src/config.js";
 import { createServer } from "../src/server.js";
 import { FakeMixingStation } from "./fake-mixing-station.js";
+import { connectTo, type Session } from "./helpers.js";
 
 let fake: FakeMixingStation;
 
@@ -15,27 +16,13 @@ afterAll(async () => {
   await fake.stop();
 });
 
-async function connect(env: Record<string, string> = {}) {
-  const { server, mixer } = createServer(loadConfig({ MS_URL: fake.url, ...env }));
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  await server.connect(a);
-  const client = new Client({ name: "test", version: "0" });
-  await client.connect(b);
-  const call = async (name: string, args: Record<string, unknown> = {}) => {
-    const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
-    const text = r.content[0]!.text;
-    if (r.isError) return { error: text };
-    return JSON.parse(text) as any;
-  };
-  return { client, call, close: async () => (mixer.close(), client.close()) };
-}
+const connect = (env: Record<string, string> = {}) => connectTo(fake.url, env);
 
-let session: Awaited<ReturnType<typeof connect>>;
+let session: Session;
 afterEach(async () => {
   await session?.close();
-  fake.connected = true;
+  fake.state = "connected";
 });
-
 describe("tools", () => {
   it("lists all tools, and hides writes in read-only mode", async () => {
     session = await connect();
@@ -148,9 +135,12 @@ describe("tools", () => {
 
   it("refuses writes when not connected to a mixer", async () => {
     session = await connect();
-    fake.connected = false;
+    fake.state = "idle";
     const r = await session.call("set_mute", { channels: [1], muted: true });
     expect(r.error).toMatch(/not connected/);
+    const s = await session.call("get_status");
+    expect(s).toMatchObject({ connected: false, mixer: null });
+    expect(s.hint).toMatch(/connect_mixer/);
   });
 
   it("enforces MS_MAX_DELTA_DB", async () => {
@@ -169,6 +159,7 @@ describe("tools", () => {
     ]);
     const r = await session.call("recall_scene", { scene: "band" });
     expect(r.recalled).toEqual({ number: 3, label: "3 Band" });
+    expect(r.safetySnapshot.id).toBeTruthy();
     expect((await session.call("recall_scene", { scene: 2 })).error).toBeUndefined(); // empty slot still exists
     expect((await session.call("recall_scene", { scene: "Nope" })).error).toMatch(/No scene named/);
   });

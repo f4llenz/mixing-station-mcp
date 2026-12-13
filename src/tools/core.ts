@@ -1,59 +1,31 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { describeChannel, type ChannelInfo, type ChannelMap, type ChannelRef } from "./channels.js";
-import type { Format } from "./client.js";
-import { isDb, type Mixer } from "./mixer.js";
-import { templateOf } from "./paths.js";
-import { sleep, type MeterParam } from "./socket.js";
-
-const channelRef = z
-  .union([z.number().int(), z.string().min(1)])
-  .describe(
-    'A channel: input number (5), "<type> <n>" ("Ch 5", "Mix 3", "FX Return 2", "Group 1", "Matrix 2", "DCA 1"), "Main", "#<global index>" (as in data paths), or its name on the console ("Lead Vox").',
-  );
-const formatSchema = z
-  .enum(["val", "norm"])
-  .default("val")
-  .describe('"val" = real units (dB, Hz, enum ids, booleans); "norm" = normalized 0–1 as the control position');
-
-const READ = { readOnlyHint: true, openWorldHint: false } as const;
-const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
-
-function ok(data: unknown): CallToolResult {
-  return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
-}
-
-function fail(err: unknown): CallToolResult {
-  return { isError: true, content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }] };
-}
-
-/** Wrap a handler so any thrown error becomes a readable tool error. */
-function safe<A>(fn: (args: A) => Promise<CallToolResult>): (args: A) => Promise<CallToolResult> {
-  return async (args: A) => {
-    try {
-      return await fn(args);
-    } catch (err) {
-      return fail(err);
-    }
-  };
-}
-
-const round = (n: number, places = 1) => Math.round(n * 10 ** places) / 10 ** places;
-
-function range(list: ChannelInfo[], key: (c: ChannelInfo) => number): string {
-  if (list.length === 0) return "";
-  const a = key(list[0]!);
-  const b = key(list[list.length - 1]!);
-  return a === b ? String(a) : `${a}–${b}`;
-}
+import { describeChannel, type ChannelRef } from "../channels.js";
+import type { Format } from "../client.js";
+import { isDb, numericOptionValue, type Mixer } from "../mixer.js";
+import { templateOf } from "../paths.js";
+import { sleep, type MeterParam } from "../socket.js";
+import {
+  autoSnapshot,
+  channelRef,
+  DESTRUCTIVE,
+  fadeSchema,
+  formatSchema,
+  ok,
+  range,
+  READ,
+  round,
+  safe,
+  WRITE,
+  type ToolContext,
+} from "./util.js";
 
 async function colorName(mixer: Mixer, id: unknown): Promise<unknown> {
   const colors = (await mixer.getConsoleInfo()).channelColors;
   return typeof id === "number" && colors?.[id] ? colors[id].name : id;
 }
 
-export function registerTools(server: McpServer, mixer: Mixer): void {
+export function registerCoreTools(ctx: ToolContext): void {
+  const { server, mixer } = ctx;
   const { readOnly } = mixer.config;
 
   // ───────────────────────────── Orientation ─────────────────────────────
@@ -72,14 +44,20 @@ export function registerTools(server: McpServer, mixer: Mixer): void {
       const out: Record<string, unknown> = {
         connected,
         appState: state,
-        mixer: { manufacturer: mixerInfo.manufacturer, family: mixerInfo.name, model: mixerInfo.currentModel },
+        mixer: mixerInfo ? { manufacturer: mixerInfo.manufacturer, family: mixerInfo.name, model: mixerInfo.currentModel } : null,
         server: {
           url: mixer.config.baseUrl,
           readOnly,
           maxDeltaDbPerWrite: mixer.config.maxDeltaDb ?? null,
+          autoSnapshot: mixer.config.autoSnapshot,
+          snapshotDir: ctx.snapshots.dir,
         },
       };
-      if (connected) {
+      const auth = await mixer.client.getAuthInfo().catch(() => undefined);
+      if (auth) out.apiAccess = { roles: auth.roles ?? [], publicMixes: auth.publicMixes ?? [] };
+      if (!connected) {
+        out.hint = "Mixing Station isn't connected to a mixer. Use find_mixers + connect_mixer, or start_offline_mode.";
+      } else {
         const [map, targets, scene] = await Promise.all([
           mixer.getChannelMap(),
           mixer.getMixTargets(),
@@ -98,6 +76,8 @@ export function registerTools(server: McpServer, mixer: Mixer): void {
         });
         out.sendDestinations = targets.filter((t) => t.isChannel).map((t) => t.name);
         out.currentScene = scene ?? null;
+        const users = await mixer.client.getConsoleUsers().catch(() => []);
+        if (users.length) out.mixerUsers = users;
       }
       return ok(out);
     }),
@@ -232,7 +212,17 @@ export function registerTools(server: McpServer, mixer: Mixer): void {
     },
     safe(async ({ query, limit }) => {
       const index = await mixer.getParameterIndex();
-      return ok({ totalParameters: index.size, ...index.search(query, limit) });
+      const result: Record<string, unknown> = { totalParameters: index.size, ...index.search(query, limit) };
+      // Mixing Station's parameter categories aren't linked to paths in the API, but their
+      // descriptions help explain what a section covers.
+      const words = query.toLowerCase().split(/\s+/).filter((w) => w.length > 2);
+      const cats = await mixer.client.getCategories().catch(() => []);
+      const flat: { name: string; description: string }[] = [];
+      const walk = (list: typeof cats) => list.forEach((c) => (flat.push({ name: c.name, description: c.description }), walk(c.children)));
+      walk(cats);
+      const related = flat.filter((c) => words.some((w) => `${c.name} ${c.description}`.toLowerCase().includes(w)));
+      if (related.length) result.relatedCategories = related.slice(0, 5);
+      return ok(result);
     }),
   );
 
@@ -259,15 +249,27 @@ export function registerTools(server: McpServer, mixer: Mixer): void {
         mixer.client.getValue(path, "val"),
         mixer.client.getValue(path, "norm").catch(() => undefined),
       ]);
-      const enumName = definition.enums?.find((e) => e.id === val)?.name;
-      return ok({
-        path,
-        template: templateOf(path),
-        definition,
-        value: val,
-        ...(enumName ? { valueName: enumName } : {}),
-        normalized: normValue,
-      });
+      const out: Record<string, unknown> = { path, template: templateOf(path), definition, value: val, normalized: normValue };
+      if (definition.type === "enum") {
+        const kind = await mixer.getEnumKind(path, definition);
+        if (kind === "literal") {
+          out.enumValues =
+            "LITERAL: this parameter stores the number shown in the option name, not the option id (e.g. 4 means 4:1). " +
+            "Write numbers (the mixer rounds to the nearest option) or option names; never write the ids.";
+          let best: string | undefined;
+          let dist = Infinity;
+          for (const o of definition.enums ?? []) {
+            const n = numericOptionValue(o.name);
+            if (n !== undefined && typeof val === "number" && Math.abs(n - val) < dist) [best, dist] = [o.name, Math.abs(n - val)];
+          }
+          if (best) out.valueName = best;
+        } else {
+          out.enumValues = "The value is the option id. set_parameters also accepts the option name.";
+          const name = definition.enums?.find((e) => e.id === val)?.name;
+          if (name) out.valueName = name;
+        }
+      }
+      return ok(out);
     }),
   );
 
@@ -452,17 +454,18 @@ export function registerTools(server: McpServer, mixer: Mixer): void {
     {
       title: "Set parameters",
       description:
-        'Set one or more parameters by data path. Values are checked against each parameter\'s definition first (range, type); if any is invalid nothing is changed. Enum parameters accept option names ("Red") or ids. Booleans accept true/false/"on"/"off". Returns previous and applied values (the mixer may round to its own resolution).',
+        'Set one or more parameters by data path. Values are checked against each parameter\'s definition first (range, type); if any is invalid nothing is changed. Enum parameters accept option names ("Red") or ids, except "literal" enums (see describe_parameter; e.g. SQ compressor ratio) which take the number shown (4 = 4:1). Booleans accept true/false/"on"/"off". Returns previous and applied values (the mixer may round to its own resolution).',
       inputSchema: {
         changes: z
           .array(z.object({ path: z.string().min(1), value: z.union([z.number(), z.string(), z.boolean()]) }))
           .min(1)
           .max(200),
         format: formatSchema,
+        fade_ms: fadeSchema,
       },
       annotations: WRITE,
     },
-    safe(async ({ changes, format }) => ok(await mixer.write(changes, format as Format))),
+    safe(async ({ changes, format, fade_ms }) => ok(await mixer.write(changes, { format: format as Format, fadeMs: fade_ms }))),
   );
 
   async function levelChange(path: string, db: number | undefined, delta: number | undefined) {
@@ -479,6 +482,7 @@ export function registerTools(server: McpServer, mixer: Mixer): void {
   const levelArgs = {
     db: z.number().optional().describe("Absolute level in dB (the minimum, e.g. -90, means off)"),
     delta_db: z.number().optional().describe("Relative change in dB, e.g. +3 or -6"),
+    fade_ms: fadeSchema,
   };
 
   server.registerTool(
@@ -486,21 +490,25 @@ export function registerTools(server: McpServer, mixer: Mixer): void {
     {
       title: "Set fader",
       description:
-        "Set the main fader level of one or more channels (inputs, mixes, groups, main, DCAs…), either absolutely (db) or relatively (delta_db). Values are clamped to the fader's range.",
+        "Set the main fader level of one or more channels (inputs, mixes, groups, main, DCAs…), either absolutely (db) or relatively (delta_db), instantly or as a timed fade (fade_ms). Values are clamped to the fader's range.",
       inputSchema: { channels: z.array(channelRef).min(1), ...levelArgs },
       annotations: { ...WRITE, idempotentHint: false },
     },
-    safe(async ({ channels, db, delta_db }) => {
+    safe(async ({ channels, db, delta_db, fade_ms }) => {
       const map = await mixer.getChannelMap();
       const resolved = channels.map((c) => map.resolve(c as ChannelRef));
       const plans = await Promise.all(resolved.map((c) => levelChange(`ch.${c.index}.mix.lvl`, db, delta_db)));
-      const results = await mixer.write(resolved.map((c, i) => ({ path: `ch.${c.index}.mix.lvl`, value: plans[i]!.target })));
+      const results = await mixer.write(
+        resolved.map((c, i) => ({ path: `ch.${c.index}.mix.lvl`, value: plans[i]!.target })),
+        { fadeMs: fade_ms },
+      );
       return ok(
         results.map((r, i) => ({
           channel: describeChannel(resolved[i]!),
           previous_db: typeof r.previous === "number" ? round(r.previous) : r.previous,
           applied_db: typeof r.applied === "number" ? round(r.applied, 2) : r.applied,
           ...(plans[i]!.clamped ? { clamped: true } : {}),
+          ...(fade_ms ? { fade_ms } : {}),
         })),
       );
     }),
@@ -543,7 +551,7 @@ export function registerTools(server: McpServer, mixer: Mixer): void {
       },
       annotations: { ...WRITE, idempotentHint: false },
     },
-    safe(async ({ channel, destination, db, delta_db, on }) => {
+    safe(async ({ channel, destination, db, delta_db, on, fade_ms }) => {
       if (db === undefined && delta_db === undefined && on === undefined) throw new Error("Give db, delta_db and/or on");
       const [map, targets, index] = await Promise.all([mixer.getChannelMap(), mixer.getMixTargets(), mixer.getParameterIndex()]);
       const src = map.resolve(channel as ChannelRef);
@@ -561,7 +569,7 @@ export function registerTools(server: McpServer, mixer: Mixer): void {
         if (!index.has(`${base}.on`)) throw new Error(`${describeChannel(src)} has no send on/off to ${target.name}`);
         changes.push({ path: `${base}.on`, value: on });
       }
-      const results = await mixer.write(changes);
+      const results = await mixer.write(changes, { fadeMs: fade_ms });
       return ok({
         channel: describeChannel(src),
         destination: describeChannel(dest),
@@ -580,7 +588,7 @@ export function registerTools(server: McpServer, mixer: Mixer): void {
       inputSchema: {
         scene: z.union([z.number().int().min(1), z.string().min(1)]).describe("Scene number (1-based) or exact name"),
       },
-      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+      annotations: DESTRUCTIVE,
     },
     safe(async ({ scene }) => {
       const list = await sceneList();
@@ -598,6 +606,8 @@ export function registerTools(server: McpServer, mixer: Mixer): void {
         }
         idx = matches[0]!.idx;
       }
+      mixer.assertWritable();
+      const snapshot = await autoSnapshot(ctx, `recalling scene ${idx + 1}`);
       await mixer.write([{ path: "show.load", value: idx }]);
       const deadline = Date.now() + 15_000;
       let state = await mixer.client.getAppState();
@@ -608,19 +618,7 @@ export function registerTools(server: McpServer, mixer: Mixer): void {
       }
       const label = await mixer.client.getValue("show.current");
       if (current !== idx) throw new Error(`Recall requested, but the current scene is still "${label}" after 15 s`);
-      return ok({ recalled: { number: idx + 1, label }, appState: state });
+      return ok({ recalled: { number: idx + 1, label }, appState: state, ...(snapshot ? { safetySnapshot: snapshot } : {}) });
     }),
   );
 }
-
-export const SERVER_INSTRUCTIONS = `Controls a live audio mixer through the Mixing Station app.
-
-- Call get_status first to see which mixer is connected and its channel layout.
-- Channels can be named by input number (5), "<type> <n>" ("Mix 3", "DCA 1"), "Main", or their console name.
-  In raw data paths channels use a zero-based global index: ch.0 is Input 1; get_status shows each type's index range.
-- Levels are in dB; the minimum (e.g. -90 dB) means off. Mute is the channel's "on" switch (mix.on=false means muted);
-  prefer set_mute over writing mix.on directly.
-- Use the convenience tools (set_fader, set_mute, set_send, recall_scene) where they fit; use search_parameters +
-  describe_parameter + set_parameters for everything else (EQ, dynamics, gate, preamp, FX, routing, names, colours…).
-- This may be a live show. Make the smallest change that does what was asked, prefer relative changes for level
-  adjustments, and say what you changed (tools return the previous values, so changes can be undone).`;

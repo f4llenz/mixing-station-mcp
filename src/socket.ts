@@ -7,7 +7,9 @@
  *
  * The socket is opened lazily and reopened on demand if it drops. Subscriptions are scoped to
  * a single tool call (subscribe → collect → unsubscribe), so nothing needs restoring after a
- * reconnect.
+ * reconnect. Data subscriptions are reference-counted so overlapping calls on the same pattern
+ * don't cancel each other. If credentials are configured, each new connection logs in first
+ * (WebSocket connections are authenticated per connection).
  */
 import { MsConnectionError, type Format } from "./client.js";
 
@@ -30,16 +32,35 @@ const MAX_PARAMS_PER_SUBSCRIPTION = 80;
 const DATA_PREFIX = "/console/data/get/";
 const METER_PREFIX = "/console/metering2/";
 
+export interface SocketOptions {
+  timeoutMs: number;
+  /** Credentials to log in with on every new connection. */
+  credentials?: { user: string; password: string };
+}
+
 export class MsSocket {
   private ws?: WebSocket;
   private opening?: Promise<WebSocket>;
   private readonly listeners = new Set<(msg: Envelope) => void>();
+  private readonly subscriptionCounts = new Map<string, number>();
   private nextMeterId = 1000;
+  private readonly timeoutMs: number;
 
   constructor(
     private readonly url: string,
-    private readonly timeoutMs: number,
-  ) {}
+    private readonly options: SocketOptions,
+  ) {
+    this.timeoutMs = options.timeoutMs;
+  }
+
+  /** Register a listener for every message (e.g. "/console/onConfigChanged" events). */
+  onMessage(fn: (msg: Envelope) => void): () => void {
+    return this.listen(fn);
+  }
+
+  get isOpen(): boolean {
+    return this.ws?.readyState === WebSocket.OPEN;
+  }
 
   private open(): Promise<WebSocket> {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) return Promise.resolve(this.ws);
@@ -55,6 +76,9 @@ export class MsSocket {
       ws.addEventListener("open", () => {
         clearTimeout(timer);
         this.ws = ws;
+        this.subscriptionCounts.clear();
+        const creds = this.options.credentials;
+        if (creds) ws.send(JSON.stringify({ path: "/auth/login", method: "POST", body: creds }));
         resolve(ws);
       });
       ws.addEventListener("error", () => {
@@ -118,12 +142,19 @@ export class MsSocket {
       else changes.push({ path, value: body.value, atMs: Date.now() - start });
     });
 
+    const key = `${format}:${pattern}`;
     try {
+      this.subscriptionCounts.set(key, (this.subscriptionCounts.get(key) ?? 0) + 1);
       await this.send("/console/data/subscribe", "POST", { path: pattern, format });
       await sleep(durationMs);
     } finally {
       stop();
-      await this.send("/console/data/unsubscribe", "POST", { path: pattern, format }).catch(() => {});
+      const remaining = (this.subscriptionCounts.get(key) ?? 1) - 1;
+      if (remaining > 0) this.subscriptionCounts.set(key, remaining);
+      else {
+        this.subscriptionCounts.delete(key);
+        await this.send("/console/data/unsubscribe", "POST", { path: pattern, format }).catch(() => {});
+      }
     }
     return { initial, changes };
   }

@@ -2,11 +2,16 @@
  * Integration test against a real, running Mixing Station (by default http://localhost:8080).
  * Skipped unless MS_LIVE=1. Run with `npm run test:live`.
  *
- * It writes to the mixer (Input 1 fader, mute and colour, and Input 1's send to the first
- * destination) and restores every value afterwards. Use a demo/offline mixer, not a live show.
+ * It writes to the mixer (Input 1 fader, mute, colour and compressor ratio, Input 1's send to
+ * the first destination, a temporary IDCA) and restores every value afterwards. Snapshots go to
+ * a temporary directory. It never disconnects or switches mixers. Use a demo/offline mixer, not a
+ * live show.
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { createServer } from "../src/server.js";
@@ -18,7 +23,7 @@ describe.skipIf(!live)("live Mixing Station", () => {
   let client: Client;
   let mixer: Mixer;
   const saved = new Map<string, unknown>();
-  const touched = ["ch.0.mix.lvl", "ch.0.mix.on", "ch.0.cfg.color"];
+  const touched = ["ch.0.mix.lvl", "ch.0.mix.on", "ch.0.cfg.color", "ch.0.dyn.ratio", "ch.1.mix.lvl"];
 
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
@@ -27,7 +32,9 @@ describe.skipIf(!live)("live Mixing Station", () => {
   };
 
   beforeAll(async () => {
-    const created = createServer(loadConfig({ ...process.env, MS_READONLY: "", MS_MAX_DELTA_DB: "" }));
+    const created = createServer(
+      loadConfig({ ...process.env, MS_READONLY: "", MS_MAX_DELTA_DB: "", MS_SNAPSHOT_DIR: mkdtempSync(join(tmpdir(), "ms-live-")) }),
+    );
     mixer = created.mixer;
     const [a, b] = InMemoryTransport.createLinkedPair();
     await created.server.connect(a);
@@ -77,6 +84,39 @@ describe.skipIf(!live)("live Mixing Station", () => {
     expect(m.channels[0].peak_db).toBeTypeOf("number");
     const rta = await call("get_rta", { duration_ms: 300 });
     expect(rta.bands.length).toBeGreaterThan(0);
+  });
+
+  it("handles literal enums (compressor ratio) if the mixer has them", async () => {
+    const d = await call("describe_parameter", { path: "ch.0.dyn.ratio" }).catch(() => undefined);
+    if (!d || d.definition.type !== "enum") return;
+    const r = await call("set_parameters", { changes: [{ path: "ch.0.dyn.ratio", value: "4:1" }] });
+    if (d.enumValues.startsWith("LITERAL")) expect(r[0].applied).toBe(4);
+    expect(r[0].appliedName).toBe("4:1");
+  });
+
+  it("fades a fader and blocks writes until the fade ends", async () => {
+    await call("set_fader", { channels: [2], db: -30 });
+    await call("set_fader", { channels: [2], db: -20, fade_ms: 600 });
+    await expect(call("set_fader", { channels: [2], db: -90 })).rejects.toThrow(/still fading/);
+    await new Promise((r) => setTimeout(r, 900));
+    expect(Math.abs((await mixer.client.getValue("ch.1.mix.lvl")) as number - -20)).toBeLessThan(0.5);
+  });
+
+  it("snapshots and restores one channel section", async () => {
+    await call("snapshot_mixer", { name: "live test" });
+    const before = await mixer.client.getValue("ch.0.mix.lvl");
+    await call("set_fader", { channels: [1], db: -33 });
+    const r = await call("restore_snapshot", { snapshot: "live test", channels: [1], channel_sections: ["Main"] });
+    expect(r.finished).toBe(true);
+    expect(Math.abs(((await mixer.client.getValue("ch.0.mix.lvl")) as number) - (before as number))).toBeLessThan(0.5);
+  });
+
+  it("creates and deletes an IDCA", async () => {
+    const before = (await call("list_idcas")).length;
+    const created = await call("create_idca", { members: [1, 2], name: "LiveT" });
+    expect(created.name).toBe("LiveT");
+    await call("delete_idca", { idca: created.number });
+    expect(await call("list_idcas")).toHaveLength(before);
   });
 
   it("lists scenes", async () => {
