@@ -23,14 +23,14 @@ It covers the whole Mixing Station API, except the endpoints listed under [Not u
 This server is current with **Mixing Station API 1.2**. To check which version your app serves:
 
 ```sh
-curl -s http://localhost:8080/openapi.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["info"]["version"])'
+curl -s http://localhost:8080/openapi.json | jq -r .info.version
 ```
 
 If it reports a newer version, the server will probably still work, but new endpoints won't have tools yet. When support for a new API version is added, this table and the [changelog](#changelog) are updated.
 
 ## Disclaimer
 
-> **Use at your own risk.** This software is provided "as is", without warranty of any kind. It lets an AI model change a live mixer, including levels, phantom power, routing and whole-desk state. A wrong change can cause sudden loud sound or feedback, which can damage speakers, other equipment or hearing. The author is not responsible for any damage to hardware, loss of data or settings, injury, or disrupted performances that result from using this MCP server, whether caused by the software, the AI model, Mixing Station or the mixer. Test with Mixing Station's offline mode first. Keep a person at the desk whenever it's connected to a live system, and consider `MS_READONLY` or `MS_MAX_DELTA_DB` for shows.
+> **Use at your own risk.** This software is provided "as is", without warranty of any kind. It lets an AI model change a live mixer, including levels, phantom power, routing and whole-desk state. A wrong change can cause sudden loud sound or feedback, which can damage speakers, other equipment or hearing. The author is not responsible for any damage to hardware, loss of data or settings, injury, or disrupted performances that result from using this MCP server, whether caused by the software, the AI model, Mixing Station or the mixer. Test with Mixing Station's offline mode first. Keep a person at the desk whenever it's connected to a live system. The server is read-only unless you turn writes on (`MS_READONLY=0`); for shows, consider leaving it read-only or setting `MS_MAX_DELTA_DB`.
 
 ---
 
@@ -60,9 +60,10 @@ npm run build
 **Claude Code**
 
 ```sh
+# read-only (the default): Claude can look at the mixer but not change it
 claude mcp add --scope user mixing-station -- node /absolute/path/to/mixing-station-mcp/dist/index.js
-# with options:
-claude mcp add --scope user mixing-station -e MS_URL=http://localhost:8080 -e MS_MAX_DELTA_DB=6 -- node /absolute/path/to/mixing-station-mcp/dist/index.js
+# allow changes, limited to 6 dB per write:
+claude mcp add --scope user mixing-station -e MS_READONLY=0 -e MS_MAX_DELTA_DB=6 -- node /absolute/path/to/mixing-station-mcp/dist/index.js
 ```
 
 After rebuilding, restart the Claude Code session to pick up changes.
@@ -75,11 +76,13 @@ After rebuilding, restart the Claude Code session to pick up changes.
     "mixing-station": {
       "command": "node",
       "args": ["/absolute/path/to/mixing-station-mcp/dist/index.js"],
-      "env": { "MS_URL": "http://localhost:8080" }
+      "env": { "MS_URL": "http://localhost:8080", "MS_READONLY": "0" }
     }
   }
 }
 ```
+
+Leave out `"MS_READONLY": "0"` to keep the server read-only.
 
 ## Configuration
 
@@ -88,7 +91,7 @@ All configuration is through environment variables:
 | Variable | Default | Meaning |
 |---|---|---|
 | `MS_URL` | `http://localhost:8080` | Mixing Station API address. Can be another machine, e.g. `http://10.0.0.5:8080`. |
-| `MS_READONLY` | off | `1`/`true`: only reading tools are offered; nothing can change the mixer, the app or snapshots. |
+| `MS_READONLY` | **on** | Read-only by default: only reading tools are offered, so nothing can change the mixer, the app or snapshots. Set `0`/`false`/`no`/`off` to allow changes. Any other value is an error. |
 | `MS_MAX_DELTA_DB` | unset | If set (e.g. `6`), any single write can move a dB parameter (fader, send, EQ gain, trim, IDCA…) by at most this much, in either format (0–1 writes are converted to dB first). Larger moves must be made in steps, including bringing a fader up from off. Doesn't apply to scene recalls, snapshot restores or channel copies. |
 | `MS_USER`, `MS_PASSWORD` | unset | Credentials for password-protected API write access. The server logs in (`POST /auth/login`) and sends the token as `Authorization: Bearer …`; the WebSocket logs in on each connection. |
 | `MS_SNAPSHOT_DIR` | `~/.mixing-station-mcp/snapshots` | Where mixer snapshots are saved. |
@@ -98,7 +101,7 @@ All configuration is through environment variables:
 
 ## Tools
 
-Tools marked ✎ change something and aren't offered when `MS_READONLY` is set.
+Tools marked ✎ change something. They're only offered when changes are allowed (`MS_READONLY=0`); in the default read-only mode, `get_status` explains how to turn them on.
 
 ### Status and channels
 
@@ -210,7 +213,7 @@ This server can change a live sound system, so it has several safeguards:
 - **Verified restores.** Mixing Station's scene apply doesn't restore everything. On the SQ it leaves insert on-switches off and can put EQ bands into different slots. After a restore, the server reads the state back, compares it with the snapshot (for the channels and sections restored) and writes the remaining differences directly. Anything it still couldn't restore is listed. Snapshot values outside a parameter's range count as matching, because the mixer stores them as the nearest limit.
 - **Mixer switching needs an explicit flag.** Connect, offline mode and search refuse to replace a connected mixer unless `disconnect_current: true` is passed. A snapshot from one mixer model won't be restored onto another.
 - **Writes are refused unless Mixing Station reports `connected`.**
-- **`MS_READONLY`** removes every tool that changes anything.
+- **Read-only by default.** Unless `MS_READONLY=0` is set, every tool that changes anything is removed, so a freshly installed or misconfigured server can't touch the desk.
 - **`MS_MAX_DELTA_DB`** limits how far a single write can move a level.
 - Scene recalls, restores, channel copies and connection changes are marked *destructive* in their MCP annotations, so clients that support confirmation will ask first.
 - Every write is logged to stderr: `set ch.0.mix.lvl = -10 (val, fade 2000 ms, was -90)`.
@@ -337,6 +340,9 @@ To try the server interactively: `npx @modelcontextprotocol/inspector node dist/
 ## Changelog
 
 Newest first. Each entry gives the Mixing Station API version it targets.
+
+### 0.3.0 (2026-12-14) — API 1.2
+- Changed: **read-only is now the default.** Set `MS_READONLY=0` to allow changes; existing setups that relied on the old default must add it. Unrecognised `MS_READONLY` values are now an error, and `get_status` explains how to enable changes when read-only.
 
 ### 0.2.0 (2026-12-13) — API 1.2
 - Covers the full Mixing Station API.

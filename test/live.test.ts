@@ -33,7 +33,7 @@ describe.skipIf(!live)("live Mixing Station", () => {
 
   beforeAll(async () => {
     const created = createServer(
-      loadConfig({ ...process.env, MS_READONLY: "", MS_MAX_DELTA_DB: "", MS_SNAPSHOT_DIR: mkdtempSync(join(tmpdir(), "ms-live-")) }),
+      loadConfig({ ...process.env, MS_READONLY: "0", MS_MAX_DELTA_DB: "", MS_SNAPSHOT_DIR: mkdtempSync(join(tmpdir(), "ms-live-")) }),
     );
     mixer = created.mixer;
     const [a, b] = InMemoryTransport.createLinkedPair();

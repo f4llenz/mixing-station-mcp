@@ -11,7 +11,7 @@ export type Session = Awaited<ReturnType<typeof connectTo>>;
 /** Start an MCP server against `url` and connect an in-memory client to it. */
 export async function connectTo(url: string, env: Record<string, string> = {}) {
   const snapshotDir = mkdtempSync(join(tmpdir(), "ms-mcp-test-"));
-  const created = createServer(loadConfig({ MS_URL: url, MS_SNAPSHOT_DIR: snapshotDir, ...env }));
+  const created = createServer(loadConfig({ MS_URL: url, MS_SNAPSHOT_DIR: snapshotDir, MS_READONLY: "0", ...env }));
   const [a, b] = InMemoryTransport.createLinkedPair();
   await created.server.connect(a);
   const client = new Client({ name: "test", version: "0" });

@@ -37,6 +37,14 @@ describe("tools", () => {
     expect(ro).toContain("get_status");
     expect(ro).not.toContain("set_fader");
     expect(ro).not.toContain("set_parameters");
+    await session.close();
+
+    session = await connect({ MS_READONLY: "" }); // unset → read-only by default
+    const def = (await session.client.listTools()).tools.map((t) => t.name);
+    expect(def).not.toContain("set_fader");
+    const status = await session.call("get_status");
+    expect(status.server.readOnly).toBe(true);
+    expect(status.readOnlyNote).toMatch(/MS_READONLY=0/);
   });
 
   it("get_status describes the mixer and layout", async () => {

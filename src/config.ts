@@ -7,7 +7,7 @@ export interface Config {
   /** Optional API credentials (only needed if write access is password-protected in Mixing Station). */
   user?: string;
   password?: string;
-  /** When true, no tool that changes the mixer is registered. */
+  /** When true (the default), no tool that changes the mixer is registered. */
   readOnly: boolean;
   /** When set, any single write may move a dB parameter by at most this many dB. */
   maxDeltaDb?: number;
@@ -43,6 +43,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`MS_TIMEOUT_MS must be a positive number (got "${env.MS_TIMEOUT_MS}")`);
   }
 
+  const readOnlyRaw = (env.MS_READONLY ?? "").trim().toLowerCase();
+  if (readOnlyRaw !== "" && !TRUE.has(readOnlyRaw) && !FALSE.has(readOnlyRaw)) {
+    throw new Error(`MS_READONLY must be 1/true/yes/on or 0/false/no/off (got "${env.MS_READONLY}")`);
+  }
+
   const keep = env.MS_AUTO_SNAPSHOT_KEEP ? Number(env.MS_AUTO_SNAPSHOT_KEEP) : 20;
   if (!Number.isInteger(keep) || keep < 1) {
     throw new Error(`MS_AUTO_SNAPSHOT_KEEP must be a positive whole number (got "${env.MS_AUTO_SNAPSHOT_KEEP}")`);
@@ -52,7 +57,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     baseUrl,
     user: env.MS_USER || undefined,
     password: env.MS_PASSWORD || undefined,
-    readOnly: TRUE.has((env.MS_READONLY ?? "").trim().toLowerCase()),
+    // Read-only unless explicitly turned off: an unconfigured server can't change a live desk.
+    readOnly: !FALSE.has(readOnlyRaw),
     maxDeltaDb,
     timeoutMs,
     snapshotDir: env.MS_SNAPSHOT_DIR?.trim() || join(homedir(), ".mixing-station-mcp", "snapshots"),

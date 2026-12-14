@@ -5,7 +5,7 @@ import { SnapshotStore } from "./snapshots.js";
 import { registerTools, SERVER_INSTRUCTIONS } from "./tools/index.js";
 
 export const SERVER_NAME = "mixing-station";
-export const SERVER_VERSION = "0.2.0";
+export const SERVER_VERSION = "0.3.0";
 
 export function createServer(config: Config): { server: McpServer; mixer: Mixer; snapshots: SnapshotStore } {
   const mixer = new Mixer(config);

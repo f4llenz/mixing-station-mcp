@@ -24,13 +24,20 @@ describe("loadConfig", () => {
       baseUrl: "http://localhost:8080",
       user: undefined,
       password: undefined,
-      readOnly: false,
+      readOnly: true,
       maxDeltaDb: undefined,
       timeoutMs: 5000,
       snapshotDir: join(homedir(), ".mixing-station-mcp", "snapshots"),
       autoSnapshot: true,
       autoSnapshotKeep: 20,
     });
+  });
+
+  it("is read-only unless MS_READONLY turns it off", () => {
+    expect(loadConfig({ MS_READONLY: "" }).readOnly).toBe(true);
+    for (const v of ["0", "false", "no", "OFF"]) expect(loadConfig({ MS_READONLY: v }).readOnly).toBe(false);
+    for (const v of ["1", "true", "yes", "on"]) expect(loadConfig({ MS_READONLY: v }).readOnly).toBe(true);
+    expect(() => loadConfig({ MS_READONLY: "maybe" })).toThrow(/MS_READONLY/);
   });
 
   it("parses snapshot settings", () => {

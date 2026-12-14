@@ -55,6 +55,10 @@ export function registerCoreTools(ctx: ToolContext): void {
       };
       const auth = await mixer.client.getAuthInfo().catch(() => undefined);
       if (auth) out.apiAccess = { roles: auth.roles ?? [], publicMixes: auth.publicMixes ?? [] };
+      if (readOnly) {
+        out.readOnlyNote =
+          "This server is read-only (the default), so tools that change the mixer aren't available. To allow changes, the user must set MS_READONLY=0 in the MCP server's configuration and restart the client.";
+      }
       if (!connected) {
         out.hint = "Mixing Station isn't connected to a mixer. Use find_mixers + connect_mixer, or start_offline_mode.";
       } else {
