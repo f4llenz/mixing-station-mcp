@@ -93,7 +93,7 @@ All configuration is through environment variables:
 | `MS_URL` | `http://localhost:8080` | Mixing Station API address. Can be another machine, e.g. `http://10.0.0.5:8080`. |
 | `MS_READONLY` | **on** | Read-only by default: only reading tools are offered, so nothing can change the mixer, the app or snapshots. Set `0`/`false`/`no`/`off` to allow changes. Any other value is an error. |
 | `MS_MAX_DELTA_DB` | unset | If set (e.g. `6`), any single write can move a dB parameter (fader, send, EQ gain, trim, IDCA…) by at most this much, in either format (0–1 writes are converted to dB first). Larger moves must be made in steps, including bringing a fader up from off. Doesn't apply to scene recalls, snapshot restores or channel copies. |
-| `MS_USER`, `MS_PASSWORD` | unset | Credentials for password-protected API write access. The server logs in (`POST /auth/login`) and sends the token as `Authorization: Bearer …`; the WebSocket logs in on each connection. |
+| `MS_USER`, `MS_PASSWORD` | unset | Credentials for password-protected API write access. The server logs in (`POST /auth/login`) and sends the token as `Authorization: …`; the WebSocket logs in on each connection. |
 | `MS_SNAPSHOT_DIR` | `~/.mixing-station-mcp/snapshots` | Where mixer snapshots are saved. |
 | `MS_AUTO_SNAPSHOT` | on | `0`/`false` turns off the automatic safety snapshots taken before scene recalls, snapshot restores, channel copies and disconnects. |
 | `MS_AUTO_SNAPSHOT_KEEP` | `20` | How many automatic snapshots to keep; older ones are deleted. Snapshots you take yourself are never deleted automatically. |
@@ -273,7 +273,7 @@ The authoritative reference is the OpenAPI spec Mixing Station serves at **`http
 | `GET /console/data/get/{path}/{val\|norm}` | `{format, value}`; 404 `{errorMsg}` for unknown paths. |
 | `POST /console/data/set/{path}/{val\|norm}` | Body `{format, value, fade?}`; returns the applied (rounded) value. `fade` is in milliseconds; a running fade can't be interrupted. Enums need the numeric id (or, for literal enums, the number). |
 | `GET /convert/{path}/vton/{v}`, `…/ntov/{v}` | Convert between real units and 0–1. |
-| `POST /auth/login {user, password}` | Returns `{token, roles, publicMixes}`; send `Authorization: Bearer <token>`. On a WebSocket, sending it authenticates that connection. `GET /auth/info` returns roles for the current token. |
+| `POST /auth/login {user, password}` | Returns `{token, roles, publicMixes}`; send `Authorization: <token>`. On a WebSocket, sending it authenticates that connection. `GET /auth/info` returns roles for the current token. |
 | `GET /console/auth/info`, `POST /console/auth/login` | Desk-level users and login (`{success}`). |
 | `GET /rf/connectors`, `/rf/devices`, `POST /rf/devices/add {hostname, searchId?, connectorId}`, `/rf/devices/remove/{uid}`, `/rf/search/start {connectorId}`, `/rf/search/results`, `/rf/search/stop` | Wireless receivers. Meter type 11, index `(deviceId << 8) \| channel`: `[audio dBFS, RF dBm, antenna flags (2 bits per antenna: 0 unused, 1 in use, 2 interference)]`. |
 | WebSocket `ws://host:port/` | Envelope `{path, method, body}`. `POST /console/data/subscribe {path, format}` sends current values, then changes, at `/console/data/get/<path>`. `POST /console/metering2/subscribe {id, interval, binary, params: [{type, index}]}` sends frames to `/console/metering2/<id>` as `{v: [[…]]}`; re-subscribing with empty `params` stops it. `/console/onConfigChanged` is pushed when the console configuration changes. |
@@ -314,7 +314,7 @@ npm test             # unit tests + tool tests against an in-process fake Mixing
 npm run test:live    # integration test against a real Mixing Station at MS_URL (default localhost:8080)
 ```
 
-The fake Mixing Station (`test/fake-mixing-station.ts`) imitates the real app's quirks listed above (literal enums, unstoppable fades, scene apply skipping inserts, an empty current-mixer response when idle, searching only when idle, bearer-token auth), so tests catch regressions in how the server handles them.
+The fake Mixing Station (`test/fake-mixing-station.ts`) imitates the real app's quirks listed above (literal enums, unstoppable fades, scene apply skipping inserts, an empty current-mixer response when idle, searching only when idle, raw token auth), so tests catch regressions in how the server handles them.
 
 `npm run test:live` **writes to the mixer**:
 - Input 1's fader, mute, colour and compressor ratio
@@ -328,7 +328,7 @@ To try the server interactively: `npx @modelcontextprotocol/inspector node dist/
 
 ## Limitations / unverified
 
-- **Password-protected writes:** login follows the OpenAPI spec (token in `Authorization: Bearer …`) and is covered by tests against the fake server. It hasn't been tried against a Mixing Station with a password set.
+- **Password-protected writes** use the raw token from login. Verified the write role on the macOS app with a password set. Check the role again on other versions.
 - **Meter scale:** levels are reported exactly as Mixing Station gives them (dB). `get_meters` also returns the console's `dbfsOffset` (18 on the SQ). How meter values relate to dBFS, and the gate/compressor gain-reduction values, still need checking on a desk with real signal; the demo mixer shows only silence.
 - **Real desks and RF hardware:** connecting to a real desk, mixer search results, and RF devices and meters haven't been tried with hardware. Behaviour follows the API spec and the fake server. In particular, the RF meter index assumes the device `uid` is the device id in `(deviceId << 8) | channel`.
 - **Snapshot verification** maps MS Scene data to data paths by key name. Anything it can't map is listed as unrestored rather than fixed. It has been checked on the SQ only.

@@ -5,7 +5,7 @@
  * - fades that later writes can't interrupt,
  * - scene apply that skips insert on-switches,
  * - an empty /app/mixers/current body when idle, and search only allowed when idle,
- * - bearer-token auth for writes when a password is set.
+ * - raw token auth for writes when a password is set.
  * Layout: 4 inputs, 2 mixes, 1 main, 1 DCA.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -225,7 +225,7 @@ export class FakeMixingStation {
       res.end("");
     };
     const connected = this.state === "connected";
-    const authorized = !this.password || req.headers.authorization === `Bearer ${this.token}`;
+    const authorized = !this.password || req.headers.authorization === this.token;
     const isWrite = req.method === "POST" && url !== "/auth/login";
     if (isWrite && !authorized) return json(401, { errorMsg: "Not authorized" });
     const needConsole = () => json(404, { errorMsg: "Console not available, start offline mode or connect to a mixer" });

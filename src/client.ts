@@ -201,7 +201,7 @@ export class MixingStationClient {
 
     const headers: Record<string, string> = {};
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    if (this.token) headers["Authorization"] = `Bearer ${this.token}`;
+    if (this.token) headers["Authorization"] = this.token;
 
     let res: Response;
     try {
@@ -256,7 +256,7 @@ export class MixingStationClient {
 
   /**
    * Log in to the Mixing Station API (POST /auth/login). The returned token is sent as
-   * "Authorization: Bearer <token>" on every later request.
+   * "Authorization: <token>" on every later request.
    */
   login(): Promise<void> {
     this.loggingIn ??= (async () => {

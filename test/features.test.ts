@@ -70,7 +70,7 @@ describe("fades", () => {
 });
 
 describe("auth", () => {
-  it("logs in and sends the bearer token when a password is set", async () => {
+  it("logs in and sends the raw token when a password is set", async () => {
     fake.password = "secret";
     const s = await connect({ MS_PASSWORD: "secret" });
     const r = await s.call("set_mute", { channels: [2], muted: true });
