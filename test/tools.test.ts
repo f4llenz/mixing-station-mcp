@@ -165,10 +165,12 @@ describe("tools", () => {
       { number: 1, name: "Opening" },
       { number: 3, name: "Band" },
     ]);
-    const r = await session.call("recall_scene", { scene: "band" });
+    expect((await session.call("recall_scene", { scene: "band" })).error).toMatch(/approve this exact scene.*confirm: "Band"/);
+    expect((await session.call("recall_scene", { scene: 3, confirm: "Opening" })).error).toMatch(/confirm: "Band"/);
+    const r = await session.call("recall_scene", { scene: "band", confirm: "Band" });
     expect(r.recalled).toEqual({ number: 3, label: "3 Band" });
     expect(r.safetySnapshot.id).toBeTruthy();
-    expect((await session.call("recall_scene", { scene: 2 })).error).toBeUndefined(); // empty slot still exists
+    expect((await session.call("recall_scene", { scene: 2, confirm: "Scene 2" })).error).toBeUndefined(); // empty slot still exists
     expect((await session.call("recall_scene", { scene: "Nope" })).error).toMatch(/No scene named/);
   });
 

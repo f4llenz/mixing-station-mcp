@@ -136,7 +136,9 @@ describe("snapshots", () => {
 
   it("prunes automatic snapshots to MS_AUTO_SNAPSHOT_KEEP", async () => {
     const s = await connect({ MS_AUTO_SNAPSHOT_KEEP: "2" });
-    for (const scene of [3, 1, 3]) await s.call("recall_scene", { scene });
+    for (const [scene, confirm] of [[3, "Band"], [1, "Opening"], [3, "Band"]] as const) {
+      expect((await s.call("recall_scene", { scene, confirm })).error).toBeUndefined();
+    }
     const files = readdirSync(s.snapshotDir).filter((f) => f.endsWith(".meta.json"));
     expect(files).toHaveLength(2);
   });

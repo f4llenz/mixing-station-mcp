@@ -588,13 +588,17 @@ export function registerCoreTools(ctx: ToolContext): void {
     {
       title: "Recall scene",
       description:
-        "Recall a stored scene on the mixer, by number (as shown by list_scenes) or name. This changes many settings at once. Waits for the recall to finish and reports the new current scene.",
+        "Recall a stored scene on the mixer, by number (as shown by list_scenes) or name. This changes many settings at once and can open muted mics. Ask the user to approve the exact scene in chat first; without `confirm` the call is refused. Waits for the recall to finish and reports the new current scene.",
       inputSchema: {
         scene: z.union([z.number().int().min(1), z.string().min(1)]).describe("Scene number (1-based) or exact name"),
+        confirm: z
+          .string()
+          .optional()
+          .describe("The scene's exact name, given only after the user approved recalling that scene in chat"),
       },
       annotations: DESTRUCTIVE,
     },
-    safe(async ({ scene }) => {
+    safe(async ({ scene, confirm }) => {
       const list = await sceneList();
       let idx: number;
       if (typeof scene === "number" || /^\d+$/.test(scene)) {
@@ -611,6 +615,12 @@ export function registerCoreTools(ctx: ToolContext): void {
         idx = matches[0]!.idx;
       }
       mixer.assertWritable();
+      const name = list.find((s) => s.idx === idx)?.name.trim() || `Scene ${idx + 1}`;
+      if (confirm?.trim().toLowerCase() !== name.toLowerCase()) {
+        throw new Error(
+          `Recalling scene ${idx + 1} "${name}" replaces the whole mix and can open muted mics. Ask the user to approve this exact scene in chat, then call again with confirm: "${name}".`,
+        );
+      }
       const snapshot = await autoSnapshot(ctx, `recalling scene ${idx + 1}`);
       await mixer.write([{ path: "show.load", value: idx }]);
       const deadline = Date.now() + 15_000;
